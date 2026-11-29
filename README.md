@@ -71,10 +71,17 @@ As outlined in [**`agent.md`**](agent.md), this codebase is built **100% by hand
 
 ## Roadmap (Milestones to Dec 31, 2026)
 
+> Scope revised on Nov 29, 2026 to a ~5–7 hr/week pace. See [**`docs/SCHEDULE.md`**](docs/SCHEDULE.md) for the weekly plan and cut lines. Milestones 1–4 are the committed v0.1.0 scope; milestones 5–6 are stretch goals.
+
+**Committed for v0.1.0:**
+
 - [ ] **Milestone 1 — Baseline Autoregressive Loop:** Model loading (`.safetensors`), greedy decode, and unpaged reference KV cache.
 - [ ] **Milestone 2 — BlockManager & Virtual Memory:** Block allocation pools, logical-to-physical block tables, and ref-count tracking.
 - [ ] **Milestone 3 — Paged Attention Forward Pass:** Non-contiguous KV cache attention operator; bit-exact equivalence testing.
 - [ ] **Milestone 4 — Continuous Batching Scheduler:** Request state machine (`Waiting`, `Running`, `Finished`) and dynamic step dispatching.
+
+**Stretch (post-v0.1.0):**
+
 - [ ] **Milestone 5 — End-to-End Async Pipeline:** Async request ingress, token streaming, and zero-leak memory lifecycle.
 - [ ] **Milestone 6 — Prefix Caching & Benchmarking:** Radix-tree prompt sharing, throughput benchmarks (tokens/sec), and memory footprint profiling.
 

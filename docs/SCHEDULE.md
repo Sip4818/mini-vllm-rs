@@ -1,99 +1,124 @@
-# Engineering Schedule: mini-vllm-rs (Nov 19 – Dec 31, 2026)
+# Engineering Schedule: mini-vllm-rs (Revised Nov 29 – Dec 31, 2026)
+
+> **Revision note (Nov 29, 2026):** The original day-by-day 6-week plan proved too dense to sustain. This revision switches to **weekly goals**, roughly halves the weekly workload (~5–7 hours/week), keeps the **Dec 31** finish line, and **cuts scope** to the three milestones that matter most: the full forward pass, paged attention + `BlockManager`, and the continuous batching scheduler. Everything else is explicitly deferred.
 
 ## Overview & Operating Rules
 
-- **Total Duration:** 6 Weeks (43 Days)
-- **Time Commitment:** ~10–12 hours/week (1.5–2 hrs/weekday or focused weekend blocks)
+- **Remaining Duration:** ~4.5 Weeks (Nov 29 – Dec 31, 2026)
+- **Time Commitment:** **~5–7 hours/week** (about 1 hour on weekdays or one focused weekend block)
 - **Mode:** **Hard Mode** — The owner writes 100% of the code; AI acts exclusively as reviewer, architect, and challenger.
 - **Foundational Decision:** Pure `candle-core` tensor operations (no `candle-nn` or pre-built transformers).
+- **Cadence:** One **weekly goal** with 2–4 tasks. Each week ends with an explicit **buffer / cut line** so a slip never cascades into a death spiral.
+- **Rule of thumb:** Finish and commit what passes **before** starting the next task. A committed, tested partial milestone beats an uncommitted perfect one.
+
+### Progress snapshot (as of Nov 29, 2026)
+
+- ✅ Workspace scaffolding (`candle-core`, `lib.rs`/`main.rs`, module layout)
+- ✅ RMSNorm (`src/layers/norm.rs`) with tests
+- ✅ Numerically stable softmax, 1D + 2D (`src/layers/softmax.rs`) with tests
+- 🚧 Self-attention block (`src/layers/attention.rs`) — in progress, uncommitted
+- ⬜ RoPE, weight loading, MLP, full forward pass, KV cache, paged memory, scheduler
+
+### Original-plan items now complete or in flight
+
+The original Week 1 asked for setup, RMSNorm, softmax, RoPE, weight loading, attention, MLP, and a full forward pass by Nov 25. Setup, norm, and softmax are done; attention is in progress. **RoPE through the full forward pass roll into Weeks A–B below.**
 
 ---
 
-## Week 1: Raw Tensor Primitives & Forward Pass Baseline (Nov 19 – Nov 25)
-*Goal: Load SmolLM-135M weights and execute a single-sequence forward pass using raw tensor math.*
+## Week A: Finish Attention + RoPE (Nov 30 – Dec 6)
+*Goal: Close out the attention block and add rotary position embeddings.*
 
-| Date | Focus | Deliverables & Tasks | Verification / Done Criteria |
-| :--- | :--- | :--- | :--- |
-| **Nov 19 (Thu)** | Workspace Setup & Tensor Basics | Add `candle-core` to `Cargo.toml`. Write basic tensor matrix multiplication, broadcasting, and shape manipulation tests. | `cargo test` passes on basic tensor arithmetic. |
-| **Nov 20 (Fri)** | RMSNorm & Stable Softmax | Implement Root Mean Square Normalization ($\text{RMSNorm}$) and numerically stable Softmax ($\text{Softmax}(x - \max(x))$) using pure tensor ops. | Unit tests proving outputs match numerical reference within $10^{-5}$. |
-| **Nov 21 (Sat)** | Rotary Position Embeddings (RoPE) | Implement RoPE frequency calculation and complex rotation / interleaved vector math for query ($Q$) and key ($K$). | Unit test verifying position-dependent rotation properties. |
-| **Nov 22 (Sun)** | SafeTensors & Weight Loading | Load `SmolLM-135M` `.safetensors` weights via memory mapping (`mmap`). Inspect tensor shapes and data types (`F32` or `BF16`). | Program loads all model weights into memory within < 500ms. |
-| **Nov 23 (Mon)** | Self-Attention Block | Implement $Q, K, V$ linear projections, scaled dot-product attention ($\text{Softmax}(QK^T / \sqrt{d_k})V$), and output projection $O$. | Output tensor shape matches `[batch_size, seq_len, hidden_dim]`. |
-| **Nov 24 (Tue)** | MLP Block & Full Transformer Loop | Implement SwiGLU / MLP layer ($\text{silu}(W_{gate}x) \cdot W_{up}x \cdot W_{down}$) and loop through all transformer layers to the final LM head. | Full forward pass produces logits of shape `[1, seq_len, vocab_size]`. |
-| **Nov 25 (Wed)** | Milestone 1 Verification | Run greedy next-token prediction on a test prompt. | Predicted next token ID matches Hugging Face / Python reference output. |
+| Task | Deliverable |
+| :--- | :--- |
+| Finish `attention.rs` | Complete Q/K/V projections, scaled dot-product ($\text{softmax}(QK^T/\sqrt{d_k})V$), output projection $O$ |
+| Commit what passes | Commit the attention block once a unit test proves output shape/value correctness |
+| RoPE | Implement frequency calculation + interleaved complex rotation for $Q$ and $K$ |
 
----
+**Done criteria:** Attention unit test passes; RoPE test proves position-dependent rotation (relative offsets behave correctly).
 
-## Week 2: Naive KV-Cache vs. Paged Memory Foundations (Nov 26 – Dec 02)
-*Goal: Implement naive KV caching, measure its memory fragmentation, and architect the `BlockManager`.*
-
-| Date | Focus | Deliverables & Tasks | Verification / Done Criteria |
-| :--- | :--- | :--- | :--- |
-| **Nov 26 (Thu)** | Naive KV Cache | Implement autoregressive token generation storing historical $K$ and $V$ tensors using concatenation (`Tensor::cat`). | Multi-token text generation loop runs and generates 20 coherent tokens. |
-| **Nov 27 (Fri)** | Cache Profiling & Bottlenecks | Profile latency per token and memory allocations as generation sequence length grows from 1 to 256. | Document latency curves showing $O(N)$ allocation overhead of `cat`. |
-| **Nov 28 (Sat)** | Paged Memory Architecture | Define core types: `PhysicalBlockId(usize)`, `Block` metadata (reference count, slot usage), and block size (16 tokens). | Design reviewed against vLLM SOSP paper (Sections 3 & 4). |
-| **Nov 29 (Sun)** | `BlockManager` (Free Pool) | Implement the physical block allocator: pre-allocated memory pool, free-list stack/queue, and block allocation/deallocation methods. | Unit tests verifying zero leaks when allocating and freeing 1,000 blocks. |
-| **Nov 30 (Mon)** | `BlockTable` (Page Tables) | Implement per-sequence `BlockTable` mapping logical token indices $0..T-1$ to physical block IDs. | Unit test verifying logical slot to physical block translation math. |
-| **Dec 01 (Tue)** | Stress Testing the Allocator | Implement simulated multi-sequence allocation with random prompt and generation lengths. | Allocator handles variable-length requests without external fragmentation. |
-| **Dec 02 (Wed)** | Milestone 2 Review | Compare memory footprint of `BlockManager` pool vs. naive static pre-allocation. | Document mathematical proof of $\ge 90\%$ memory efficiency. |
+**Buffer / cut line:** If attention drags, ship it with a shape-only test and move RoPE into the first two days of Week B. Do **not** start MLP with attention half-finished.
 
 ---
 
-## Week 3: Paged Attention Execution Layer (Dec 03 – Dec 09)
-*Goal: Execute transformer self-attention reading directly from discrete, non-contiguous KV blocks.*
+## Week B: Weight Loading + Full Forward Pass (Dec 7 – Dec 13)
+*Goal: Load SmolLM-135M and run one complete forward pass to logits.*
 
-| Date | Focus | Deliverables & Tasks | Verification / Done Criteria |
-| :--- | :--- | :--- | :--- |
-| **Dec 03 (Thu)** | Paged Attention Math | Formulate the gather algorithm: given Query $q_t$ and a sequence's `BlockTable`, compute attention over non-contiguous blocks. | Design document outlining memory offsets and tensor indexing. |
-| **Dec 04 (Fri)** | Single-Token Paged Attention | Implement the paged attention operator for the decode step (1 query token attending to historical blocks). | Attention output matches naive continuous attention output. |
-| **Dec 05 (Sat)** | Prefill Phase Integration | Implement prompt prefill: partition prompt tokens into 16-token physical blocks and populate cache slots. | Prefill accurately populates initial blocks and produces first output token. |
-| **Dec 06 (Sun)** | Decode Step Integration | Implement single-token decode: append $k_t, v_t$ to the current block, or allocate a new block when reaching slot 16. | Generates 50 consecutive tokens correctly crossing multiple block boundaries. |
-| **Dec 07 (Mon)** | Copy-On-Write (CoW) | Implement block sharing: multiple sequences point to the same physical block with `ref_count > 1`, cloning only when modified. | Unit test verifying shared blocks avoid memory duplication until mutation. |
-| **Dec 08 (Tue)** | Bit-Exact Parity Testing | Run property test comparing greedy generation between Naive KV Cache and Paged KV Cache on 5 different prompts. | 100% identical token IDs generated across both engines. |
-| **Dec 09 (Wed)** | Milestone 3 Polish | Clean up compiler warnings, check `cargo clippy -D warnings`, and format with `cargo fmt`. | Clean build with zero warnings. |
+| Task | Deliverable |
+| :--- | :--- |
+| SafeTensors loading | Load `.safetensors` weights via memory map; inspect shapes and dtypes (`F32`/`BF16`) |
+| MLP block | SwiGLU: $\text{silu}(W_{gate}x) \cdot W_{up}x \cdot W_{down}$ |
+| Transformer loop | Stack all layers, apply final norm + LM head |
 
----
+**Done criteria:** Forward pass returns logits of shape `[1, seq_len, vocab_size]`; greedy next token matches the Hugging Face / Python reference.
 
-## Week 4: Iteration-Level Continuous Batching (Dec 10 – Dec 16)
-*Goal: Build the vLLM-style scheduler supporting dynamic request insertion and completion.*
-
-| Date | Focus | Deliverables & Tasks | Verification / Done Criteria |
-| :--- | :--- | :--- | :--- |
-| **Dec 10 (Thu)** | Sequence State Machine | Implement `Sequence` (`id`, `tokens`, `status`: `Waiting`, `Running`, `Finished`) and `SequenceGroup`. | State transitions tested with comprehensive unit tests. |
-| **Dec 11 (Fri)** | The `Scheduler` Core | Implement `Scheduler::step()`: inspect available blocks, budget tokens, and schedule active sequences. | Scheduler accurately prioritizes running vs waiting requests based on memory. |
-| **Dec 12 (Sat)** | Dynamic Batch Execution | Interleave new request prefills with active request decode steps in a unified execution batch. | Engine generates tokens for 3 concurrent requests of different lengths. |
-| **Dec 13 (Sun)** | Instant Block Reclamation | When a sequence emits `<|endoftext|>` or reaches max tokens, immediately return its blocks to the free pool during the step. | Memory pool recovers 100% of freed blocks instantly without engine pauses. |
-| **Dec 14 (Mon)** | Preemption & Swapping | Handle memory exhaustion: if free blocks hit 0, suspend the lowest priority request back to `Waiting`. | Stress test: engine handles memory over-subscription gracefully without crashing. |
-| **Dec 15 (Tue)** | Multi-Request Concurrency Test | Run 10 synthetic requests with randomized arrival times and generation lengths. | All 10 requests complete with correct outputs and zero deadlocks. |
-| **Dec 16 (Wed)** | Milestone 4 Review & CI | Set up GitHub Actions CI workflow to run formatting, clippy, and unit tests on every push. | GitHub Actions CI badge turns green. |
+**Buffer / cut line:** If the reference comparison is slow to set up, accept a shape + plausibility check first and do the exact parity check early in Week C. **This is Milestone 1 — do not skip it.**
 
 ---
 
-## Week 5: End-to-End Pipeline & Tokenizer Integration (Dec 17 – Dec 23)
-*Goal: Wire Byteforge, async request queues, and streaming text output into a functional server.*
+## Week C: Naive KV Cache + Memory Foundations (Dec 14 – Dec 20)
+*Goal: Build the reference KV cache and the block-management primitives.*
 
-| Date | Focus | Deliverables & Tasks | Verification / Done Criteria |
-| :--- | :--- | :--- | :--- |
-| **Dec 17 (Thu)** | Byteforge Integration | Link `byteforge` into `mini-vllm-rs` via path/git dependency. Use Byteforge for prompt tokenization and output detokenization. | Engine ingests raw `&str` and outputs raw `String`. |
-| **Dec 18 (Fri)** | Async Request Ingress | Build an actor-style architecture: async Tokio tasks receive requests and push to an MPSC channel; the engine thread polls and batches. | Non-blocking communication between I/O and compute threads. |
-| **Dec 19 (Sat)** | Streaming Token Channels | Implement per-request streaming output channels (`tokio::sync::mpsc`). Stream tokens back to caller in real-time as decoded. | CLI prints tokens streaming in real-time as they are generated. |
-| **Dec 20 (Sun)** | Stop Criteria & Special Tokens | Add EOS token handling, user-defined stop sequences, and `max_new_tokens` enforcement. | Generation terminates reliably across edge-case prompt completions. |
-| **Dec 21 (Mon)** | Concurrent Load Testing | Test 20 concurrent streaming requests simultaneously. Measure throughput (tokens/sec) and time-to-first-token (TTFT). | Engine serves 20 concurrent streams without memory leaks. |
-| **Dec 22 (Tue)** | Memory Profiling & Leak Check | Profile process RSS memory under sustained load using system tools (e.g. `htop`, Heaptrack). | Memory remains stable and does not grow unboundedly over 1,000 requests. |
-| **Dec 23 (Wed)** | Milestone 5 Polish | Refactor error types using `thiserror` / `anyhow`. Ensure idiomatic Rust error propagation. | Zero `unwrap()` calls in production engine code paths. |
+| Task | Deliverable |
+| :--- | :--- |
+| Naive KV cache | Autoregressive generation using `Tensor::cat`; run a 20-token generation loop |
+| Cache profile | Record per-token latency/memory as sequence grows 1 → 256 (a short table is enough) |
+| `BlockManager` + `BlockTable` | Physical block free-list (block size 16), alloc/free; per-sequence logical→physical mapping |
+
+**Done criteria:** 20 coherent tokens generated; allocator passes a 1,000 block alloc/free zero-leak test; block-table translation unit test passes.
+
+**Buffer / cut line:** The cache profiling table can shrink to 1 → 64 → 256. `BlockTable` may slip one day into Week D; the allocator must not.
 
 ---
 
-## Week 6: Prefix Caching, Benchmarking & Portfolio Polish (Dec 24 – Dec 31)
-*Goal: Implement Radix-Tree prefix caching, produce benchmark graphs, and finalize the portfolio release.*
+## Week D: Paged Attention (Dec 21 – Dec 27)
+*Goal: Run attention directly from non-contiguous KV blocks.*
 
-| Date | Focus | Deliverables & Tasks | Verification / Done Criteria |
-| :--- | :--- | :--- | :--- |
-| **Dec 24 (Thu)** | Radix-Tree Prefix Cache | Implement a Radix-Tree in Rust to index token prefixes and map common prompt sequences to cached `PhysicalBlockId`s. | Radix-Tree unit tests pass (insert, lookup, longest prefix match). |
-| **Dec 25 (Fri)** | Prefix Caching in Serving Loop | When new requests share a common system prompt prefix, skip prefill compute and reuse existing physical blocks directly. | Time-to-First-Token (TTFT) for repeated prompts drops by $\ge 70\%$. |
-| **Dec 26 (Sat)** | Criterion Throughput Benchmarks | Write Criterion benchmarks measuring decode throughput (tokens/sec) across batch sizes 1, 4, 8, 16. | Reproducible Criterion benchmark reports in `target/criterion`. |
-| **Dec 27 (Sun)** | Fragmentation Benchmark | Create a benchmark script comparing memory consumption: Naive contiguous allocation vs. Paged KV under concurrent load. | Data generated demonstrating 60–80% memory savings. |
-| **Dec 28 (Mon)** | Architecture Documentation | Write `docs/ARCHITECTURE.md` with detailed diagrams of the `BlockManager`, `Scheduler`, and Paged Attention execution flow. | Comprehensive, publication-grade documentation. |
-| **Dec 29 (Tue)** | README & Portfolio Showcase | Update root `README.md` with benchmark plots, architecture diagrams, and instructions on how to run the engine. | README renders cleanly with clear instructions and visuals. |
-| **Dec 30 (Wed)** | Final Code Audit & Clippy Clean | Final pass: `cargo fmt`, `cargo clippy --all-targets --all-features -- -D warnings`, full test suite pass. | Cleanest possible code quality score. |
-| **Dec 31 (Thu)** | Milestone 6 Release (v0.1.0) | Tag Git release `v0.1.0`. Celebrate having built an operating-system-grade LLM serving engine in Rust from scratch! | Working serving engine ready for Big Tech resumes and vLLM PRs. |
+| Task | Deliverable |
+| :--- | :--- |
+| Paged-attention operator | Single-token decode attention gathered through a sequence's `BlockTable` |
+| Prefill + decode integration | Partition prompt into 16-token blocks; append $k_t,v_t$, allocate a new block at slot 16 |
+| Basic copy-on-write | Share blocks with `ref_count > 1`; clone only on mutation |
+
+**Done criteria:** Paged attention output matches naive continuous attention; greedy generation is **bit-exact vs the naive cache** on 5 prompts across block boundaries.
+
+**Buffer / cut line:** If time runs short, **ship without CoW** and document it as v0.2. Bit-exact parity vs the naive cache is non-negotiable — it's the whole point of the milestone.
+
+---
+
+## Week E: Continuous Batching + Release (Dec 28 – Dec 31)
+*Goal: Schedule multiple requests per step and cut v0.1.0.*
+
+| Task | Deliverable |
+| :--- | :--- |
+| `Sequence` state machine | `id`, tokens, `Waiting`/`Running`/`Finished` transitions, unit tested |
+| Simplified `Scheduler::step()` | Inspect free blocks + token budget; admit waiting requests, advance running ones, reclaim on finish |
+| Release | `cargo fmt`, `cargo clippy -D warnings`, full test run, tag `v0.1.0` |
+
+**Done criteria:** 3–10 concurrent requests of differing lengths complete correctly with zero deadlocks; clean build; tag pushed.
+
+**Buffer / cut line:** **Preemption and swapping are out of scope for v0.1.0** (see deferred list). If the scheduler slips, release with static batching and document continuous batching as the v0.2 headline.
+
+---
+
+## Deferred — Stretch Goals (after v0.1.0)
+
+These were in the original Weeks 5–6. They are **not** required for the Dec 31 release:
+
+- Byteforge tokenizer integration + async Tokio request ingress
+- Per-request token streaming
+- Radix-tree prefix caching
+- Criterion throughput / fragmentation benchmarks
+- Architecture diagrams + benchmark plots in the README
+- Scheduler preemption & swapping
+- GitHub Actions CI
+
+Pick these up only after `v0.1.0` is tagged, in whatever order gives the best portfolio payoff.
+
+---
+
+## If You Fall Behind
+
+1. **Protect the current week's done-criteria**, not the task list. Cut the lowest-value task first.
+2. **Never stack two unfinished milestones.** A committed partial milestone is a resume bullet; an uncommitted perfect one is not.
+3. **Known safe cuts:** cache profiling detail → CoW → scheduler preemption → all of the deferred list.
+4. **Known unsafe cuts:** skipping the forward-pass parity check, skipping bit-exact paged-vs-naive parity, shipping a scheduler that deadlocks.

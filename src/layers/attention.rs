@@ -33,3 +33,79 @@ impl Attention {
 }
 
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use candle_core:: {Tensor, Device, Result, DType};
+    #[test]
+    fn test_attention_new() -> Result<()> {
+        let device = Device::Cpu;
+
+        let k_weights = Tensor::new(
+            &[[1.0f32, 2.0], [3.0, 4.0]], &device
+        )?;
+
+        let q_weights = Tensor::new(
+            &[[5.0f32, 6.0], [7.0, 8.0]], &device
+        )?;
+
+        let v_weights = Tensor::new(
+            &[[9.0f32, 10.0], [11.0, 12.0]], &device
+        )?;
+
+        let attention = Attention::new(
+            k_weights.clone(),
+            q_weights.clone(),
+            v_weights.clone(),
+        );
+
+        assert_eq!(
+            attention.k_weights.to_vec2::<f32>()?,
+            k_weights.to_vec2::<f32>()?
+        );
+
+        assert_eq!(
+            attention.q_weights.to_vec2::<f32>()?,
+            q_weights.to_vec2::<f32>()?
+        );
+
+        assert_eq!(
+            attention.v_weights.to_vec2::<f32>()?,
+            v_weights.to_vec2::<f32>()?
+        );
+
+        Ok(())
+        }
+    
+
+    fn create_attention() -> Result<Attention> {
+        let weights = Tensor::eye(2, DType::F32, &Device::Cpu)?;
+
+        Ok(Attention::new(
+                    weights.clone(),
+                    weights.clone(),
+                    weights
+                )
+            )
+    }
+
+    #[test]
+    fn test_single_token() -> Result<()> {
+        let attention = create_attention();
+
+        let input = Tensor::new(
+            &[[1.0f32, 2.0]],
+            &Device::Cpu,
+        )?;
+
+        let output = attention?.forward(input)?;
+
+        assert_eq!(output.clone().dims(), &[1, 2]);
+        assert_eq!(output.to_vec2::<f32>()?, vec![vec![1.0, 2.0]]);
+
+        Ok(())
+
+    }
+
+
+}
