@@ -1,4 +1,4 @@
-use candle_core:: {Tensor, D, Result};
+use candle_core:: {Tensor, D, Result, Device, DType};
 use crate::layers::softmax:: softmax;
 
 pub struct Attention {
@@ -17,6 +17,13 @@ impl Attention {
         }
     }
 
+    pub fn causal_masking(&self, scores: Tensor) -> Result<Tensor> {
+        let neg_inf = Tensor::full(f32::NEG_INFINITY, scores.shape(), &Device::Cpu)?;
+        Tensor::tril2(scores.dim(D::Minus1)?, DType::I32, &Device::Cpu)?
+                        .broadcast_as(scores.shape())?
+                        .where_cond(&scores, &neg_inf)
+    }
+
     pub fn forward(&self, token_embeddings: Tensor) -> Result<Tensor>{
         let query = token_embeddings.broadcast_matmul(&self.q_weights)?;
         let key = token_embeddings.broadcast_matmul(&self.k_weights)?;
@@ -24,7 +31,9 @@ impl Attention {
         let dim = query.dim(D::Minus1)?;
 
         let scores = query.broadcast_matmul(&key.t()?)?;
-        let scaled_scores = (scores / (dim as f64).sqrt())?;
+        let masked_scores = self.causal_masking(scores)?;
+        let scaled_scores = (masked_scores / (dim as f64).sqrt())?;
+        
         let attention_weights = softmax(&scaled_scores)?;
 
         attention_weights.broadcast_matmul(&value)
@@ -106,6 +115,112 @@ mod tests {
         Ok(())
 
     }
+    #[test]
+    fn test_multiple_tokens() -> Result<()> {
+        let attention = create_attention()?;
 
+        let input = Tensor::new(
+            &[[1.0f32, 0.0],
+            [0.0, 1.0]],
+            &Device::Cpu,
+        )?;
 
+        let output = attention.forward(input)?;
+
+        let expected = [
+            [0.6697615f32, 0.3302385],
+            [0.3302385, 0.6697615],
+        ];
+
+        let actual = output.to_vec2::<f32>()?;
+
+        assert_eq!(output.dims(), &[2, 2]);
+
+        for (actual_row, expected_row) in actual.iter().zip(expected.iter()) {
+            for (a, e) in actual_row.iter().zip(expected_row.iter()) {
+                assert!((a - e).abs() < 1e-5);
+            }
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_batched_attention() -> Result<()> {
+        let attention = create_attention()?;
+
+        let input = Tensor::new(
+            &[
+                [[1.0f32, 0.0],
+                [0.0, 1.0],
+                [1.0, 1.0]],
+
+                [[2.0, 0.0],
+                [0.0, 2.0],
+                [2.0, 2.0]],
+            ],
+            &Device::Cpu,
+        )?;
+
+        let output = attention.forward(input)?;
+
+        assert_eq!(output.dims(), &[2, 3, 2]);
+
+        Ok(())
+    }
+    #[test]
+    fn test_batch_independence() -> Result<()> {
+        let attention = create_attention()?;
+
+        let seq1 = Tensor::new(
+            &[[1.0f32, 0.0],
+            [0.0, 1.0]],
+            &Device::Cpu,
+        )?;
+
+        let seq2 = Tensor::new(
+            &[[2.0f32, 3.0],
+            [4.0, 5.0]],
+            &Device::Cpu,
+        )?;
+
+        let batch = Tensor::stack(&[&seq1, &seq2], 0)?;
+
+        let out1 = attention.forward(seq1)?;
+        let out2 = attention.forward(seq2)?;
+        let batch_out = attention.forward(batch)?;
+
+        let expected = Tensor::stack(&[&out1, &out2], 0)?;
+
+        let actual = batch_out.flatten_all()?.to_vec1::<f32>()?;
+        let expected = expected.flatten_all()?.to_vec1::<f32>()?;
+
+        assert_eq!(batch_out.dims(), &[2, 2, 2]);
+
+        for (a, e) in actual.iter().zip(expected.iter()) {
+            assert!((a - e).abs() < 1e-5);
+        }
+
+        Ok(())
+    }
+    #[test]
+    fn test_numerical_stability() -> Result<()> {
+        let attention = create_attention()?;
+
+        let input = Tensor::new(
+            &[[1000.0f32, 2000.0],
+            [3000.0, 4000.0]],
+            &Device::Cpu,
+        )?;
+
+        let output = attention.forward(input)?;
+
+        let actual = output.flatten_all()?.to_vec1::<f32>()?;
+
+        for value in actual {
+            assert!(value.is_finite());
+        }
+
+        Ok(())
+    }
 }

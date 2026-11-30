@@ -1,124 +1,450 @@
-# Engineering Schedule: mini-vllm-rs (Revised Nov 29 – Dec 31, 2026)
 
-> **Revision note (Nov 29, 2026):** The original day-by-day 6-week plan proved too dense to sustain. This revision switches to **weekly goals**, roughly halves the weekly workload (~5–7 hours/week), keeps the **Dec 31** finish line, and **cuts scope** to the three milestones that matter most: the full forward pass, paged attention + `BlockManager`, and the continuous batching scheduler. Everything else is explicitly deferred.
+# Engineering Schedule: mini-vllm-rs
+
+**Duration:** Nov 29 – Dec 31, 2026
 
 ## Overview & Operating Rules
 
-- **Remaining Duration:** ~4.5 Weeks (Nov 29 – Dec 31, 2026)
-- **Time Commitment:** **~5–7 hours/week** (about 1 hour on weekdays or one focused weekend block)
-- **Mode:** **Hard Mode** — The owner writes 100% of the code; AI acts exclusively as reviewer, architect, and challenger.
-- **Foundational Decision:** Pure `candle-core` tensor operations (no `candle-nn` or pre-built transformers).
-- **Cadence:** One **weekly goal** with 2–4 tasks. Each week ends with an explicit **buffer / cut line** so a slip never cascades into a death spiral.
-- **Rule of thumb:** Finish and commit what passes **before** starting the next task. A committed, tested partial milestone beats an uncommitted perfect one.
+- **Time commitment:** 5–7 hours/week.
+- **Target release:** December 31, 2026.
+- **Mode:** Hard Mode — the owner writes 100% of the implementation. AI acts exclusively as reviewer, architect, and challenger.
+- **Foundational decision:** Pure `candle-core` tensor operations. No `candle-nn` or pre-built transformers.
+- **Cadence:** Weekly goals rather than rigid daily deadlines.
+- **Rule:** Finish, test, and commit each component before starting the next.
+- **Priority:** Correctness → Understanding → Performance.
 
-### Progress snapshot (as of Nov 29, 2026)
+The release date is a target, not a hard deadline. If necessary, extend the schedule rather than sacrifice understanding or correctness.
 
-- ✅ Workspace scaffolding (`candle-core`, `lib.rs`/`main.rs`, module layout)
-- ✅ RMSNorm (`src/layers/norm.rs`) with tests
-- ✅ Numerically stable softmax, 1D + 2D (`src/layers/softmax.rs`) with tests
-- 🚧 Self-attention block (`src/layers/attention.rs`) — in progress, uncommitted
-- ⬜ RoPE, weight loading, MLP, full forward pass, KV cache, paged memory, scheduler
+## Current Progress — Nov 29, 2026
 
-### Original-plan items now complete or in flight
-
-The original Week 1 asked for setup, RMSNorm, softmax, RoPE, weight loading, attention, MLP, and a full forward pass by Nov 25. Setup, norm, and softmax are done; attention is in progress. **RoPE through the full forward pass roll into Weeks A–B below.**
-
----
-
-## Week A: Finish Attention + RoPE (Nov 30 – Dec 6)
-*Goal: Close out the attention block and add rotary position embeddings.*
-
-| Task | Deliverable |
-| :--- | :--- |
-| Finish `attention.rs` | Complete Q/K/V projections, scaled dot-product ($\text{softmax}(QK^T/\sqrt{d_k})V$), output projection $O$ |
-| Commit what passes | Commit the attention block once a unit test proves output shape/value correctness |
-| RoPE | Implement frequency calculation + interleaved complex rotation for $Q$ and $K$ |
-
-**Done criteria:** Attention unit test passes; RoPE test proves position-dependent rotation (relative offsets behave correctly).
-
-**Buffer / cut line:** If attention drags, ship it with a shape-only test and move RoPE into the first two days of Week B. Do **not** start MLP with attention half-finished.
-
----
-
-## Week B: Weight Loading + Full Forward Pass (Dec 7 – Dec 13)
-*Goal: Load SmolLM-135M and run one complete forward pass to logits.*
-
-| Task | Deliverable |
-| :--- | :--- |
-| SafeTensors loading | Load `.safetensors` weights via memory map; inspect shapes and dtypes (`F32`/`BF16`) |
-| MLP block | SwiGLU: $\text{silu}(W_{gate}x) \cdot W_{up}x \cdot W_{down}$ |
-| Transformer loop | Stack all layers, apply final norm + LM head |
-
-**Done criteria:** Forward pass returns logits of shape `[1, seq_len, vocab_size]`; greedy next token matches the Hugging Face / Python reference.
-
-**Buffer / cut line:** If the reference comparison is slow to set up, accept a shape + plausibility check first and do the exact parity check early in Week C. **This is Milestone 1 — do not skip it.**
+- [x] Workspace scaffolding
+- [x] Candle tensor operations
+- [x] RMSNorm
+- [x] Numerically stable softmax
+- [x] Q/K/V projections
+- [x] Scaled dot-product attention
+- [x] Single-token attention
+- [x] Multiple-token attention
+- [x] Equal-length batched attention
+- [x] Attention numerical stability tests
+- [ ] Causal masking
+- [ ] Multi-head attention
+- [ ] Grouped-query attention
+- [ ] Output projection
+- [ ] RoPE
+- [ ] MLP
+- [ ] Weight loading
+- [ ] Full transformer forward pass
+- [ ] Naive KV cache
+- [ ] Paged KV cache
+- [ ] Continuous batching
 
 ---
 
-## Week C: Naive KV Cache + Memory Foundations (Dec 14 – Dec 20)
-*Goal: Build the reference KV cache and the block-management primitives.*
+## Week A: Complete Attention + RoPE
 
-| Task | Deliverable |
-| :--- | :--- |
-| Naive KV cache | Autoregressive generation using `Tensor::cat`; run a 20-token generation loop |
-| Cache profile | Record per-token latency/memory as sequence grows 1 → 256 (a short table is enough) |
-| `BlockManager` + `BlockTable` | Physical block free-list (block size 16), alloc/free; per-sequence logical→physical mapping |
+**Nov 30 – Dec 6**
 
-**Done criteria:** 20 coherent tokens generated; allocator passes a 1,000 block alloc/free zero-leak test; block-table translation unit test passes.
+**Goal:** Implement a complete decoder attention block.
 
-**Buffer / cut line:** The cache profiling table can shrink to 1 → 64 → 256. `BlockTable` may slip one day into Week D; the allocator must not.
+### Tasks
+
+#### 1. Causal Masking
+
+- [ ] Understand why decoder-only models require causal masking.
+- [ ] Construct a causal attention mask.
+- [ ] Apply the mask before softmax.
+- [ ] Support causal masking for equal-length batches.
+- [ ] Test that future tokens cannot influence earlier token outputs.
+
+#### 2. Multi-Head Attention
+
+- [ ] Understand the relationship between hidden size, head count, and head dimension.
+- [ ] Split Q, K, and V into individual attention heads.
+- [ ] Compute attention independently across heads.
+- [ ] Concatenate attention head outputs.
+- [ ] Implement output projection (W_O).
+- [ ] Test tensor shapes and numerical correctness.
+
+#### 3. Grouped-Query Attention
+
+- [ ] Inspect the target model's attention configuration.
+- [ ] Understand the difference between MHA, MQA, and GQA.
+- [ ] Support different numbers of query and key/value heads as required by the target model.
+- [ ] Test query-to-KV head mapping.
+
+#### 4. Rotary Position Embeddings (RoPE)
+
+- [ ] Understand why positional information is necessary.
+- [ ] Implement frequency calculation.
+- [ ] Implement rotary transformations.
+- [ ] Apply RoPE to Q and K before attention.
+- [ ] Match the target model's rotation convention.
+- [ ] Test position-dependent rotation and relative offsets.
+
+### Done Criteria
+
+- Causal attention produces correct numerical results.
+- Future tokens cannot influence earlier outputs.
+- Multi-head attention works correctly.
+- GQA is supported if required by the target model.
+- Output projection and RoPE tests pass.
+- Existing equal-length batch support remains functional.
+
+### Buffer / Cut Line
+
+If attention takes longer than expected, commit the tested implementation and carry the remaining work into Week B.
+
+Do not begin full model integration with an incorrect attention implementation.
+
+Variable-length batching, padding masks, and packed sequences are not required at this stage.
 
 ---
 
-## Week D: Paged Attention (Dec 21 – Dec 27)
-*Goal: Run attention directly from non-contiguous KV blocks.*
+## Week B: Weight Loading + Full Forward Pass
 
-| Task | Deliverable |
-| :--- | :--- |
-| Paged-attention operator | Single-token decode attention gathered through a sequence's `BlockTable` |
-| Prefill + decode integration | Partition prompt into 16-token blocks; append $k_t,v_t$, allocate a new block at slot 16 |
-| Basic copy-on-write | Share blocks with `ref_count > 1`; clone only on mutation |
+**Dec 7 – Dec 13**
 
-**Done criteria:** Paged attention output matches naive continuous attention; greedy generation is **bit-exact vs the naive cache** on 5 prompts across block boundaries.
+**Goal:** Load SmolLM-135M and execute a complete single-sequence forward pass.
 
-**Buffer / cut line:** If time runs short, **ship without CoW** and document it as v0.2. Bit-exact parity vs the naive cache is non-negotiable — it's the whole point of the milestone.
+### Tasks
+
+#### 1. Model Configuration and Weight Loading
+
+- [ ] Inspect the model's configuration file.
+- [ ] Understand hidden size, intermediate size, vocabulary size, layer count, attention head count, and KV head count.
+- [ ] Load SafeTensors weights.
+- [ ] Inspect tensor shapes and data types.
+- [ ] Handle weight orientation correctly.
+- [ ] Implement token embeddings.
+
+#### 2. MLP Block
+
+- [ ] Implement SiLU.
+- [ ] Implement SwiGLU.
+- [ ] Implement gate, up, and down projections.
+- [ ] Write numerical correctness tests.
+
+#### 3. Transformer Decoder
+
+- [ ] Combine RMSNorm, attention, and MLP.
+- [ ] Implement residual connections.
+- [ ] Match the target model's layer architecture.
+- [ ] Stack decoder layers.
+- [ ] Apply final RMSNorm.
+- [ ] Implement the language modelling head.
+
+#### 4. Reference Validation
+
+- [ ] Run the same token IDs through the Hugging Face Python reference.
+- [ ] Compare intermediate outputs if necessary.
+- [ ] Compare final logits within an appropriate numerical tolerance.
+- [ ] Verify greedy next-token prediction.
+
+### Done Criteria
+
+- Forward pass returns logits of shape `[1, seq_len, vocab_size]`.
+- Logits agree with the reference implementation within documented numerical tolerances.
+- Greedy next-token prediction matches the reference.
+
+**Milestone 1: Working Transformer Forward Pass**
+
+### Buffer / Cut Line
+
+Start with a single sequence.
+
+Do not implement variable-length batching, advanced sampling, or performance optimisations yet.
+
+If reference validation takes longer than expected, carry it into Week C before beginning KV cache optimisation.
 
 ---
 
-## Week E: Continuous Batching + Release (Dec 28 – Dec 31)
-*Goal: Schedule multiple requests per step and cut v0.1.0.*
+## Week C: Naive KV Cache + Memory Foundations
 
-| Task | Deliverable |
-| :--- | :--- |
-| `Sequence` state machine | `id`, tokens, `Waiting`/`Running`/`Finished` transitions, unit tested |
-| Simplified `Scheduler::step()` | Inspect free blocks + token budget; admit waiting requests, advance running ones, reclaim on finish |
-| Release | `cargo fmt`, `cargo clippy -D warnings`, full test run, tag `v0.1.0` |
+**Dec 14 – Dec 20**
 
-**Done criteria:** 3–10 concurrent requests of differing lengths complete correctly with zero deadlocks; clean build; tag pushed.
+**Goal:** Implement autoregressive generation and understand KV cache memory management.
 
-**Buffer / cut line:** **Preemption and swapping are out of scope for v0.1.0** (see deferred list). If the scheduler slips, release with static batching and document continuous batching as the v0.2 headline.
+### Tasks
+
+#### 1. Prefill and Decode
+
+- [ ] Understand the difference between prefill and decode.
+- [ ] Implement greedy autoregressive generation without caching.
+- [ ] Understand redundant computation during generation.
+- [ ] Separate prompt processing from token-by-token decoding.
+
+#### 2. Naive KV Cache
+
+- [ ] Store K and V tensors independently for each transformer layer.
+- [ ] Append new K/V tensors using `Tensor::cat`.
+- [ ] Track sequence lengths and position offsets.
+- [ ] Reuse cached K/V during decoding.
+- [ ] Handle causal masking correctly when query and key lengths differ.
+- [ ] Compare cached generation against uncached generation.
+
+#### 3. Cache Profiling
+
+- [ ] Measure per-token latency.
+- [ ] Measure or estimate KV cache memory consumption.
+- [ ] Compare sequence lengths of 1, 64, and 256 tokens.
+- [ ] Document the limitations of repeated tensor concatenation.
+
+#### 4. BlockManager and BlockTable
+
+- [ ] Understand logical and physical memory blocks.
+- [ ] Implement a physical block free-list.
+- [ ] Use a fixed block size of 16 tokens initially.
+- [ ] Implement block allocation and deallocation.
+- [ ] Implement per-sequence logical-to-physical block mapping.
+- [ ] Test allocation, reclamation, and block translation.
+
+### Done Criteria
+
+- Generate at least 20 tokens using the naive KV cache.
+- Cached and uncached outputs agree within numerical tolerance.
+- Greedy generation matches for representative prompts.
+- BlockManager passes a 1,000-operation allocation/free test without leaked blocks.
+- BlockTable translation tests pass.
+
+**Milestone 2: Working Cached Inference**
+
+### Buffer / Cut Line
+
+Prioritise correct cached inference over profiling.
+
+If necessary, move BlockManager and BlockTable into Week D.
 
 ---
 
-## Deferred — Stretch Goals (after v0.1.0)
+## Week D: Paged Attention
 
-These were in the original Weeks 5–6. They are **not** required for the Dec 31 release:
+**Dec 21 – Dec 27**
 
-- Byteforge tokenizer integration + async Tokio request ingress
+**Goal:** Replace contiguous KV cache storage with block-based storage.
+
+### Tasks
+
+#### 1. Paged KV Cache
+
+- [ ] Store K/V tensors in fixed-size physical blocks.
+- [ ] Associate each sequence with a BlockTable.
+- [ ] Track occupied slots within each block.
+- [ ] Allocate new blocks when existing blocks become full.
+- [ ] Reclaim blocks when a sequence finishes.
+
+#### 2. Reference Paged Attention
+
+- [ ] Retrieve K/V tensors through the BlockTable.
+- [ ] Handle non-contiguous physical blocks.
+- [ ] Handle partially filled blocks.
+- [ ] Exclude unused cache slots from attention.
+- [ ] Compute single-token decode attention.
+- [ ] Compare results against naive contiguous attention.
+
+Gathering blocks into temporary tensors is acceptable for the first implementation.
+
+A custom fused paged-attention kernel is outside the scope of v0.1.0.
+
+#### 3. Prefill and Decode Integration
+
+- [ ] Partition prompt K/V tensors into blocks.
+- [ ] Append new K/V entries during decoding.
+- [ ] Allocate blocks when crossing block boundaries.
+- [ ] Track each sequence's actual cache length.
+- [ ] Test generation across multiple block boundaries.
+
+#### 4. Copy-on-Write (Optional)
+
+- [ ] Implement block reference counting.
+- [ ] Support shared blocks.
+- [ ] Clone shared blocks only when mutation is required.
+- [ ] Test reference counting and block reclamation.
+
+### Done Criteria
+
+- Paged attention matches naive attention within documented numerical tolerances.
+- Greedy generation agrees on at least five representative prompts.
+- Tests cover partially filled blocks and block boundaries.
+- No leaked or incorrectly reused blocks.
+- Unused cache slots do not influence attention.
+
+Bit-exact floating-point equality is not required. Investigate meaningful numerical differences and greedy-token mismatches.
+
+**Milestone 3: Working Paged KV Cache**
+
+### Buffer / Cut Line
+
+Copy-on-write is optional and may be deferred.
+
+Prioritise correctness of block allocation, cache access, and numerical parity.
+
+---
+
+## Week E: Continuous Batching + Release
+
+**Dec 28 – Dec 31**
+
+**Goal:** Schedule multiple independent requests with different sequence lengths.
+
+### Tasks
+
+#### 1. Sequence State Machine
+
+- [ ] Implement unique sequence IDs.
+- [ ] Track prompt and generated tokens.
+- [ ] Track sequence length and BlockTable.
+- [ ] Implement Waiting, Running, and Finished states.
+- [ ] Test valid state transitions.
+
+#### 2. Scheduler
+
+- [ ] Maintain waiting and running request queues.
+- [ ] Inspect available physical blocks.
+- [ ] Admit requests according to available memory and token budget.
+- [ ] Advance running requests.
+- [ ] Detect completed requests.
+- [ ] Reclaim finished sequence blocks.
+- [ ] Admit new requests as capacity becomes available.
+
+#### 3. Variable-Length Request Handling
+
+- [ ] Support requests with different prompt lengths.
+- [ ] Track independent sequence positions and cache lengths.
+- [ ] Prevent attention across independent requests.
+- [ ] Verify that batched or interleaved execution matches independent execution.
+- [ ] Test requests arriving and finishing at different times.
+
+Processing prefill separately for each request is acceptable initially.
+
+Efficient packed prefill and fused variable-length attention are deferred.
+
+#### 4. Release
+
+- [ ] Run `cargo fmt`.
+- [ ] Run `cargo clippy -- -D warnings`.
+- [ ] Run the full test suite.
+- [ ] Document supported features and known limitations.
+- [ ] Update README with usage instructions.
+- [ ] Tag and release `v0.1.0`.
+
+### Done Criteria
+
+- Three to ten concurrent requests of different lengths complete correctly.
+- New requests can enter while existing requests are running.
+- Finished requests release their memory.
+- No cross-sequence attention.
+- No deadlocks or leaked blocks.
+- Clean build and passing tests.
+
+**Milestone 4: Working Continuous Batching Engine**
+
+### Buffer / Cut Line
+
+If continuous batching is incomplete, release the working paged-cache implementation and move scheduling into v0.2.0.
+
+Do not claim continuous batching support unless requests can actually enter and leave during execution.
+
+---
+
+## Deferred Features — After v0.1.0
+
+These features are not required for the initial release.
+
+### Attention and Performance
+
+- Efficient packed variable-length prefill
+- Padding masks for dense padded batches
+- Custom fused paged-attention kernels
+- FlashAttention-style optimisations
+- Chunked prefill
+- GPU kernel optimisation
+- Quantisation
+
+### Serving Infrastructure
+
+- Byteforge tokenizer integration
+- Async Tokio request ingress
+- HTTP inference API
 - Per-request token streaming
+- Advanced sampling strategies
+
+### Memory and Scheduling
+
 - Radix-tree prefix caching
-- Criterion throughput / fragmentation benchmarks
-- Architecture diagrams + benchmark plots in the README
-- Scheduler preemption & swapping
+- Scheduler preemption
+- CPU/GPU cache swapping
+- Advanced scheduling policies
+- Copy-on-write, if deferred
+
+### Engineering and Benchmarking
+
+- Criterion benchmarks
+- Throughput and latency comparisons
+- Memory fragmentation benchmarks
+- Architecture diagrams
 - GitHub Actions CI
 
-Pick these up only after `v0.1.0` is tagged, in whatever order gives the best portfolio payoff.
+---
+
+## Testing Strategy
+
+Every major component should have tests covering:
+
+1. Numerical correctness.
+2. Tensor shape correctness.
+3. Relevant edge cases.
+4. Batch or sequence independence where applicable.
+5. Numerical stability.
+6. Reference implementation parity where applicable.
+
+Use dtype-appropriate absolute and relative tolerances for floating-point comparisons.
+
+Do not rely exclusively on shape tests to establish mathematical correctness.
+
+---
+
+## Implementation Dependency Order
+
+1. RMSNorm
+2. Stable softmax
+3. Scaled dot-product attention
+4. Causal masking
+5. Multi-head attention
+6. Grouped-query attention (as required)
+7. Output projection
+8. RoPE
+9. Model configuration and weight loading
+10. Token embeddings
+11. SwiGLU MLP
+12. Transformer decoder
+13. Full forward pass
+14. Autoregressive generation
+15. Naive KV cache
+16. BlockManager and BlockTable
+17. Paged KV cache
+18. Paged attention
+19. Continuous batching
+20. Release
 
 ---
 
 ## If You Fall Behind
 
-1. **Protect the current week's done-criteria**, not the task list. Cut the lowest-value task first.
-2. **Never stack two unfinished milestones.** A committed partial milestone is a resume bullet; an uncommitted perfect one is not.
-3. **Known safe cuts:** cache profiling detail → CoW → scheduler preemption → all of the deferred list.
-4. **Known unsafe cuts:** skipping the forward-pass parity check, skipping bit-exact paged-vs-naive parity, shipping a scheduler that deadlocks.
+1. Do not increase weekly hours to compensate for missed deadlines.
+2. Do not begin a new milestone before validating the current one.
+3. Commit tested partial implementations.
+4. Defer optional features before cutting correctness checks.
+5. Move unfinished milestones into January if necessary.
+6. Do not repeatedly redesign the roadmap.
+7. Focus on understanding why each component exists before optimising it.
+
+### Priority of Milestones
+
+1. Correct transformer forward pass.
+2. Correct autoregressive generation with KV cache.
+3. Correct paged KV cache and attention.
+4. Correct continuous batching.
+5. Performance optimisation.
+
+A smaller, correct inference engine is more valuable than a larger, incomplete implementation.
