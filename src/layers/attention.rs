@@ -128,7 +128,7 @@ mod tests {
         let output = attention.forward(input)?;
 
         let expected = [
-            [0.6697615f32, 0.3302385],
+            [1.0f32, 0.0],
             [0.3302385, 0.6697615],
         ];
 
@@ -222,5 +222,48 @@ mod tests {
         }
 
         Ok(())
+    }
+
+    #[test]
+    fn test_causal_masking() -> Result<()> {
+        let attention = create_attention()?;
+        let scores = Tensor::new(
+            &[
+                [[1.0f32, 4.0, 3.0],
+                [2.0, 1.0, 5.0],
+                [1.0, 1.0, 6.0]],
+
+                [[2.0, 5.0, 8.0],
+                [7.0, 2.0, 9.0],
+                [2.0, 2.0, 3.0]],
+            ],
+            &Device::Cpu,
+        )?;
+
+        let expected = Tensor::new(
+            &[
+                [[1.0f32, f32::NEG_INFINITY, f32::NEG_INFINITY],
+                [2.0, 1.0, f32::NEG_INFINITY],
+                [1.0, 1.0, 6.0]],
+
+                [[2.0, f32::NEG_INFINITY, f32::NEG_INFINITY],
+                [7.0, 2.0, f32::NEG_INFINITY],
+                [2.0, 2.0, 3.0]],
+            ],
+            &Device::Cpu,
+        )?;
+        
+        let actual = attention.causal_masking(scores)?;
+
+        let actual = actual.flatten_all()?.to_vec1::<f32>()?;
+        let expected = expected.flatten_all()?.to_vec1::<f32>()?;
+
+
+        for (a, e) in actual.iter().zip(expected.iter()) {
+            assert_eq!(a,e);
+        }
+        Ok(())
+
+
     }
 }
