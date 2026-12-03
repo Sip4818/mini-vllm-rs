@@ -4,16 +4,30 @@ use crate::layers::softmax:: softmax;
 pub struct Attention {
     k_weights: Tensor,
     q_weights: Tensor,
-    v_weights: Tensor
-
+    v_weights: Tensor,
+    hidden_dim: usize,
+    num_heads: usize,
+    head_dim: usize
 }
 
 impl Attention {
-    pub fn new(k_weights: Tensor, q_weights: Tensor, v_weights: Tensor) -> Self {
+    pub fn new(k_weights: Tensor, q_weights: Tensor, v_weights: Tensor, hidden_dim: usize, num_heads: usize) -> Result<Self> {
+
+        if num_heads == 0 || hidden_dim == 0 || hidden_dim % num_heads != 0 {
+            candle_core::bail!(
+                "Invalid attention dimensions: hidden_dim={}, num_heads={}",
+                hidden_dim,
+                num_heads
+            );
+        }
+
         Self {
             k_weights,
             q_weights,
-            v_weights
+            v_weights,
+            hidden_dim,
+            num_heads,
+            head_dim
         }
     }
 
