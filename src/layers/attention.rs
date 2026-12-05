@@ -20,6 +20,17 @@ impl Attention {
                 num_heads
             );
         }
+        if q_weights.dims() != [hidden_dim, hidden_dim]
+            || k_weights.dims() != [hidden_dim, hidden_dim]
+            || v_weights.dims() != [hidden_dim, hidden_dim]
+        {
+            candle_core::bail!(
+                "Projection weights should have dim [{}, {}]",
+                hidden_dim,
+                hidden_dim
+            );
+        }
+
         let head_dim = hidden_dim / num_heads;
 
         Ok(Self {
@@ -91,11 +102,18 @@ mod tests {
             &[[9.0f32, 10.0], [11.0, 12.0]], &device
         )?;
 
+        let hidden_dim: usize= 2;
+        let num_heads: usize = 1;
+
         let attention = Attention::new(
             k_weights.clone(),
             q_weights.clone(),
             v_weights.clone(),
-        );
+            hidden_dim,
+            num_heads
+        )?;
+        
+
 
         assert_eq!(
             attention.k_weights.to_vec2::<f32>()?,
@@ -111,6 +129,21 @@ mod tests {
             attention.v_weights.to_vec2::<f32>()?,
             v_weights.to_vec2::<f32>()?
         );
+        
+        assert_eq!(
+            attention.hidden_dim,
+            hidden_dim
+        );
+
+        assert_eq!(
+            attention.num_heads,
+            num_heads
+        );
+
+        assert_eq!(
+            attention.head_dim,
+            2 as usize
+        );
 
         Ok(())
         }
@@ -122,8 +155,10 @@ mod tests {
         Ok(Attention::new(
                     weights.clone(),
                     weights.clone(),
-                    weights
-                )
+                    weights,
+                    2,
+                    1
+                )?
             )
     }
 
@@ -132,14 +167,14 @@ mod tests {
         let attention = create_attention();
 
         let input = Tensor::new(
-            &[[1.0f32, 2.0]],
+            &[[[1.0f32, 2.0]]],
             &Device::Cpu,
         )?;
 
         let output = attention?.forward(input)?;
 
-        assert_eq!(output.clone().dims(), &[1, 2]);
-        assert_eq!(output.to_vec2::<f32>()?, vec![vec![1.0, 2.0]]);
+        assert_eq!(output.dims(), &[1, 1, 2]);
+        assert_eq!(output.to_vec3::<f32>()?, vec![vec![vec![1.0, 2.0]]]);
 
         Ok(())
 
@@ -149,23 +184,23 @@ mod tests {
         let attention = create_attention()?;
 
         let input = Tensor::new(
-            &[[1.0f32, 0.0],
-            [0.0, 1.0]],
+            &[[[1.0f32, 0.0],
+            [0.0, 1.0]]],
             &Device::Cpu,
         )?;
 
         let output = attention.forward(input)?;
 
-        let expected = [
+        let expected = [[
             [1.0f32, 0.0],
             [0.3302385, 0.6697615],
-        ];
+        ]];
 
-        let actual = output.to_vec2::<f32>()?;
+        let actual = output.to_vec3::<f32>()?;
 
-        assert_eq!(output.dims(), &[2, 2]);
+        assert_eq!(output.dims(), &[1, 2, 2]);
 
-        for (actual_row, expected_row) in actual.iter().zip(expected.iter()) {
+        for (actual_row, expected_row) in actual[0].iter().zip(expected[0].iter()) {
             for (a, e) in actual_row.iter().zip(expected_row.iter()) {
                 assert!((a - e).abs() < 1e-5);
             }
@@ -202,24 +237,24 @@ mod tests {
         let attention = create_attention()?;
 
         let seq1 = Tensor::new(
-            &[[1.0f32, 0.0],
-            [0.0, 1.0]],
+            &[[[1.0f32, 0.0],
+            [0.0, 1.0]]],
             &Device::Cpu,
         )?;
 
         let seq2 = Tensor::new(
-            &[[2.0f32, 3.0],
-            [4.0, 5.0]],
+            &[[[2.0f32, 3.0],
+            [4.0, 5.0]]],
             &Device::Cpu,
         )?;
 
-        let batch = Tensor::stack(&[&seq1, &seq2], 0)?;
+        let batch = Tensor::cat(&[&seq1, &seq2], 0)?;
 
         let out1 = attention.forward(seq1)?;
         let out2 = attention.forward(seq2)?;
         let batch_out = attention.forward(batch)?;
 
-        let expected = Tensor::stack(&[&out1, &out2], 0)?;
+        let expected = Tensor::cat(&[&out1, &out2], 0)?;
 
         let actual = batch_out.flatten_all()?.to_vec1::<f32>()?;
         let expected = expected.flatten_all()?.to_vec1::<f32>()?;
@@ -237,8 +272,8 @@ mod tests {
         let attention = create_attention()?;
 
         let input = Tensor::new(
-            &[[1000.0f32, 2000.0],
-            [3000.0, 4000.0]],
+            &[[[1000.0f32, 2000.0],
+            [3000.0, 4000.0]]],
             &Device::Cpu,
         )?;
 

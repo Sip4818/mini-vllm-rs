@@ -20,10 +20,7 @@ impl RmsNorm {
         let rms = (msq + self.eps)?.sqrt()?;
 
         token_embeddings.broadcast_div(&rms)?.broadcast_mul(&self.weights)
-
-
     }
-
 }
 
 #[cfg(test)]
