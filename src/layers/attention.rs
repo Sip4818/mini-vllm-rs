@@ -20,15 +20,16 @@ impl Attention {
                 num_heads
             );
         }
+        let head_dim = hidden_dim / num_heads;
 
-        Self {
+        Ok(Self {
             k_weights,
             q_weights,
             v_weights,
             hidden_dim,
             num_heads,
             head_dim
-        }
+        })
     }
 
     pub fn causal_masking(&self, scores: Tensor) -> Result<Tensor> {
@@ -39,9 +40,22 @@ impl Attention {
     }
 
     pub fn forward(&self, token_embeddings: Tensor) -> Result<Tensor>{
-        let query = token_embeddings.broadcast_matmul(&self.q_weights)?;
-        let key = token_embeddings.broadcast_matmul(&self.k_weights)?;
-        let value = token_embeddings.broadcast_matmul(&self.v_weights)?;
+        let batch = token_embeddings.dim(0)?;
+
+        let seq_len = token_embeddings.dim(1)?;
+
+        let query = token_embeddings.broadcast_matmul(&self.q_weights)?
+                .reshape((batch, seq_len, self.num_heads, self.head_dim))?
+                .permute((0, 2, 1, 3))?;
+
+        let key = token_embeddings.broadcast_matmul(&self.k_weights)?
+                .reshape((batch, seq_len, self.num_heads, self.head_dim))?
+                .permute((0, 2, 1, 3))?;
+
+        let value = token_embeddings.broadcast_matmul(&self.v_weights)?
+                .reshape((batch, seq_len, self.num_heads, self.head_dim))?
+                .permute((0, 2, 1, 3))?;
+
         let dim = query.dim(D::Minus1)?;
 
         let scores = query.broadcast_matmul(&key.t()?)?;
