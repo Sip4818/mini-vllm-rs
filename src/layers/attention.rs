@@ -56,15 +56,16 @@ impl Attention {
                 .reshape((batch, seq_len, self.num_heads, self.head_dim))?
                 .permute((0, 2, 1, 3))?;
 
-        let dim = query.dim(D::Minus1)?;
 
         let scores = query.broadcast_matmul(&key.t()?)?;
         let masked_scores = self.causal_masking(scores)?;
-        let scaled_scores = (masked_scores / (dim as f64).sqrt())?;
+        let scaled_scores = (masked_scores / (self.hidden_dim as f64).sqrt())?;
         
         let attention_weights = softmax(&scaled_scores)?;
 
-        attention_weights.broadcast_matmul(&value)
+        attention_weights.broadcast_matmul(&value)?
+            .permute((0, 2, 1, 3))?
+            .reshape((batch, seq_len, self.hidden_dim))
         
     }
 }
