@@ -70,7 +70,7 @@ impl Attention {
 
         let scores = query.broadcast_matmul(&key.t()?)?;
         let masked_scores = self.causal_masking(scores)?;
-        let scaled_scores = (masked_scores / (self.hidden_dim as f64).sqrt())?;
+        let scaled_scores = (masked_scores / (self.head_dim as f64).sqrt())?;
         
         let attention_weights = softmax(&scaled_scores)?;
 
@@ -158,6 +158,19 @@ mod tests {
                     weights,
                     2,
                     1
+                )?
+            )
+    }
+
+    fn create_multihead_attention(num_heads: usize, hidden_dim: usize) -> Result<Attention> {
+        let weights = Tensor::eye(hidden_dim, DType::F32, &Device::Cpu)?;
+
+        Ok(Attention::new(
+                    weights.clone(),
+                    weights.clone(),
+                    weights,
+                    hidden_dim,
+                    num_heads
                 )?
             )
     }
@@ -327,7 +340,42 @@ mod tests {
             assert_eq!(a,e);
         }
         Ok(())
+    }
+
+
+    #[test]
+    fn test_multihead_output() -> Result<()> {
+        let attention = create_multihead_attention(2, 4)?;
+
+
+      let input = Tensor::new(
+            &[[[1.0f32, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 2.0]]],
+            &Device::Cpu,
+        )?;
+
+        let expected = Tensor::new(
+            &[[[1.0f32, 0.0, 0.0, 1.0],
+            [0.3302385, 0.6697615, 0.0, 1.8044297]]],
+            &Device::Cpu,
+        )?;
+
+
+        let output = attention.forward(input)?;
+
+        assert_eq!(output.dims(), expected.dims());
+
+        for (e_row, o_row) in expected.to_vec3::<f32>()?[0].iter().zip(output.to_vec3::<f32>()?[0].iter()) {
+            for (e, o) in e_row.iter().zip(o_row.iter()) {
+                assert!((o - e).abs() < 1e-5);
+            }
+        }
+
+        Ok(())
 
 
     }
+
+
+    
 }
