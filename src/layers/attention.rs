@@ -12,7 +12,7 @@ pub struct Attention {
 }
 
 impl Attention {
-    pub fn new(k_weights: Tensor, q_weights: Tensor, v_weights: Tensor, hidden_dim: usize, num_heads: usize) -> Result<Self> {
+    pub fn new(k_weights: Tensor, q_weights: Tensor, v_weights: Tensor, o_weights: Tensor, hidden_dim: usize, num_heads: usize) -> Result<Self> {
 
         if num_heads == 0 || hidden_dim == 0 || hidden_dim % num_heads != 0 {
             candle_core::bail!(
@@ -38,6 +38,7 @@ impl Attention {
             k_weights,
             q_weights,
             v_weights,
+            o_weights,
             hidden_dim,
             num_heads,
             head_dim
@@ -106,6 +107,11 @@ mod tests {
         let v_weights = Tensor::new(
             &[[9.0f32, 10.0], [11.0, 12.0]], &device
         )?;
+        
+        let o_weights = Tensor::new(
+            &[[9.0f32, 10.0], [11.0, 12.0]], &device
+        )?;
+
 
         let hidden_dim: usize= 2;
         let num_heads: usize = 1;
@@ -114,6 +120,7 @@ mod tests {
             k_weights.clone(),
             q_weights.clone(),
             v_weights.clone(),
+            o_weights.clone(),
             hidden_dim,
             num_heads
         )?;
@@ -133,6 +140,11 @@ mod tests {
         assert_eq!(
             attention.v_weights.to_vec2::<f32>()?,
             v_weights.to_vec2::<f32>()?
+        );
+        
+        assert_eq!(
+            attention.o_weights.to_vec2::<f32>()?,
+            o_weights.to_vec2::<f32>()?
         );
         
         assert_eq!(
@@ -159,6 +171,7 @@ mod tests {
         Ok(Attention::new(
                     weights.clone(),
                     weights.clone(),
+                    weights.clone(),
                     weights,
                     2,
                     1
@@ -170,6 +183,7 @@ mod tests {
         let weights = Tensor::eye(hidden_dim, DType::F32, &Device::Cpu)?;
 
         Ok(Attention::new(
+                    weights.clone(),
                     weights.clone(),
                     weights.clone(),
                     weights,
@@ -190,6 +204,7 @@ mod tests {
         let weights = Tensor::eye(2, DType::F32, &Device::Cpu)?;
 
         let result = Attention::new(
+            weights.clone(),
             weights.clone(),
             weights.clone(),
             weights,
