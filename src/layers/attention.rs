@@ -5,6 +5,7 @@ pub struct Attention {
     k_weights: Tensor,
     q_weights: Tensor,
     v_weights: Tensor,
+    o_weights: Tensor,
     hidden_dim: usize,
     num_heads: usize,
     head_dim: usize
@@ -57,15 +58,18 @@ impl Attention {
 
         let query = token_embeddings.broadcast_matmul(&self.q_weights)?
                 .reshape((batch, seq_len, self.num_heads, self.head_dim))?
-                .permute((0, 2, 1, 3))?;
+                .permute((0, 2, 1, 3))?
+                .contiguous()?;
 
         let key = token_embeddings.broadcast_matmul(&self.k_weights)?
                 .reshape((batch, seq_len, self.num_heads, self.head_dim))?
-                .permute((0, 2, 1, 3))?;
+                .permute((0, 2, 1, 3))?
+                .contiguous()?;
 
         let value = token_embeddings.broadcast_matmul(&self.v_weights)?
                 .reshape((batch, seq_len, self.num_heads, self.head_dim))?
-                .permute((0, 2, 1, 3))?;
+                .permute((0, 2, 1, 3))?
+                .contiguous()?; 
 
 
         let scores = query.broadcast_matmul(&key.t()?)?;
@@ -76,7 +80,8 @@ impl Attention {
 
         attention_weights.broadcast_matmul(&value)?
             .permute((0, 2, 1, 3))?
-            .reshape((batch, seq_len, self.hidden_dim))
+            .reshape((batch, seq_len, self.hidden_dim))?
+            .broadcast_matmul(&self.o_weights)
         
     }
 }
@@ -146,8 +151,7 @@ mod tests {
         );
 
         Ok(())
-        }
-    
+    }
 
     fn create_attention() -> Result<Attention> {
         let weights = Tensor::eye(2, DType::F32, &Device::Cpu)?;
@@ -174,6 +178,30 @@ mod tests {
                 )?
             )
     }
+    #[test]
+    fn test_invalid_attention_dims() -> Result<()> {
+        let result = create_multihead_attention(3, 5);
+        assert!(result.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn test_invalid_weight_dim() -> Result<()> {
+        let weights = Tensor::eye(2, DType::F32, &Device::Cpu)?;
+
+        let result = Attention::new(
+            weights.clone(),
+            weights.clone(),
+            weights,
+            4,
+            2,
+        );
+
+        assert!(result.is_err());
+
+        Ok(())
+    }
+
 
     #[test]
     fn test_single_token() -> Result<()> {
@@ -190,8 +218,8 @@ mod tests {
         assert_eq!(output.to_vec3::<f32>()?, vec![vec![vec![1.0, 2.0]]]);
 
         Ok(())
-
     }
+
     #[test]
     fn test_multiple_tokens() -> Result<()> {
         let attention = create_attention()?;
@@ -374,6 +402,42 @@ mod tests {
         Ok(())
 
 
+    }
+
+    #[test]
+    fn test_multihead_batch_independence() -> Result<()> {
+        let attention = create_multihead_attention(2, 2)?;
+
+        let seq1 = Tensor::new(
+            &[[[1.0f32, 0.0],
+            [0.0, 1.0]]],
+            &Device::Cpu,
+        )?;
+
+        let seq2 = Tensor::new(
+            &[[[2.0f32, 3.0],
+            [4.0, 5.0]]],
+            &Device::Cpu,
+        )?;
+
+        let batch = Tensor::cat(&[&seq1, &seq2], 0)?;
+
+        let out1 = attention.forward(seq1)?;
+        let out2 = attention.forward(seq2)?;
+        let batch_out = attention.forward(batch)?;
+
+        let expected = Tensor::cat(&[&out1, &out2], 0)?;
+
+        let actual = batch_out.flatten_all()?.to_vec1::<f32>()?;
+        let expected = expected.flatten_all()?.to_vec1::<f32>()?;
+
+        assert_eq!(batch_out.dims(), &[2, 2, 2]);
+
+        for (a, e) in actual.iter().zip(expected.iter()) {
+            assert!((a - e).abs() < 1e-5);
+        }
+
+        Ok(())
     }
 
 
