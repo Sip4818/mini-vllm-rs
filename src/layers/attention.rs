@@ -8,11 +8,13 @@ pub struct Attention {
     o_weights: Tensor,
     hidden_dim: usize,
     num_heads: usize,
-    head_dim: usize
+    head_dim: usize,
+    num_kv_heads: usize,
+    num_groups: usize
 }
 
 impl Attention {
-    pub fn new(k_weights: Tensor, q_weights: Tensor, v_weights: Tensor, o_weights: Tensor, hidden_dim: usize, num_heads: usize) -> Result<Self> {
+    pub fn new(k_weights: Tensor, q_weights: Tensor, v_weights: Tensor, o_weights: Tensor, hidden_dim: usize, num_heads: usize, num_kv_heads: usize) -> Result<Self> {
 
         if num_heads == 0 || hidden_dim == 0 || hidden_dim % num_heads != 0 {
             candle_core::bail!(
@@ -22,8 +24,8 @@ impl Attention {
             );
         }
         if q_weights.dims() != [hidden_dim, hidden_dim]
-            || k_weights.dims() != [hidden_dim, hidden_dim]
-            || v_weights.dims() != [hidden_dim, hidden_dim]
+            || k_weights.dims() != [hidden_dim, num_kv_heads * hidden_dim / num_heads]
+            || v_weights.dims() != [hidden_dim, num_kv_heads * hidden_dim / num_heads]
         {
             candle_core::bail!(
                 "Projection weights should have dim [{}, {}]",
@@ -34,6 +36,34 @@ impl Attention {
 
         let head_dim = hidden_dim / num_heads;
 
+        // TODO: Write test for the below condition
+        if num_kv_heads == 0 || num_heads % num_kv_heads != 0 {
+            candle_core::bail!(
+                "invalid attention dimensions: num_heads={}, num_kv_heads={} ",
+                num_heads,
+                num_kv_heads
+            );
+        }
+
+
+        let num_groups = num_heads / num_kv_heads;
+        let kv_dim = num_kv_heads * head_dim;
+
+        // TODO: Write test for the below condition
+        if q_weights.dims() != [hidden_dim, hidden_dim]
+            || k_weights.dims() != [hidden_dim, kv_dim]
+            || v_weights.dims() != [hidden_dim, kv_dim]
+            || o_weights.dims() != [hidden_dim, hidden_dim] {
+            candle_core::bail!(
+                "Invalid weight dimensions: Q={:?}, K={:?}, V={:?}, O={:?}",
+                q_weights.dims(),
+                k_weights.dims(),
+                v_weights.dims(),
+                o_weights.dims()
+            );
+        }
+
+
         Ok(Self {
             k_weights,
             q_weights,
@@ -41,7 +71,10 @@ impl Attention {
             o_weights,
             hidden_dim,
             num_heads,
-            head_dim
+            head_dim,
+            num_kv_heads,
+            num_groups
+
         })
     }
 
@@ -61,16 +94,48 @@ impl Attention {
                 .reshape((batch, seq_len, self.num_heads, self.head_dim))?
                 .permute((0, 2, 1, 3))?
                 .contiguous()?;
+        
+
+        // GQA: Multiple query heads share a single key-value head.
+        // Each KV head serves (num_heads / num_kv_heads) consecutive query heads.
+        //
+        // Approach 1: Repeat KV heads
+        // Expand K and V to match the number of query heads.
+        // Example: 8 query heads, 2 KV heads
+        // [K0, K1] -> [K0, K0, K0, K0, K1, K1, K1, K1]
+        // This allows us to reuse the existing MHA computation,
+        // but introduces additional memory overhead due to duplication.
+        //
+        // Approach 2: Reshape and broadcast
+        // Introduce an additional group dimension instead of explicitly
+        // repeating the KV heads.
+        //
+        // Q:   [B, num_kv_heads, num_groups, S, Dh]
+        // K^T: [B, num_kv_heads, 1, Dh, S]
+        // V:   [B, num_kv_heads, 1, S, Dh]
+        //
+        // Broadcast across the group dimension during matrix multiplication.
+        // This avoids explicit KV duplication, although the backend may
+        // still materialise the broadcasted tensors.
+        //
+        // TODO: Implement approach 1 first for correctness and simplicity.
+        // Investigate approach 2 during memory and performance optimisation.
 
         let key = token_embeddings.broadcast_matmul(&self.k_weights)?
-                .reshape((batch, seq_len, self.num_heads, self.head_dim))?
+                .reshape((batch, seq_len, self.num_kv_heads, self.head_dim))?
                 .permute((0, 2, 1, 3))?
-                .contiguous()?;
+                .contiguous()?
+                .unsqueeze(2)?
+                .broadcast_as((batch, self.num_kv_heads, self.num_groups, seq_len, self.head_dim))?
+                .reshape((batch, self.num_heads, seq_len, self.head_dim))?;
 
         let value = token_embeddings.broadcast_matmul(&self.v_weights)?
-                .reshape((batch, seq_len, self.num_heads, self.head_dim))?
+                .reshape((batch, seq_len, self.num_kv_heads, self.head_dim))?
                 .permute((0, 2, 1, 3))?
-                .contiguous()?; 
+                .contiguous()?
+                .unsqueeze(2)?
+                .broadcast_as((batch, self.num_kv_heads, self.num_groups, seq_len, self.head_dim))?
+                .reshape((batch, self.num_heads, seq_len, self.head_dim))?;
 
 
         let scores = query.broadcast_matmul(&key.t()?)?;
@@ -116,12 +181,14 @@ mod tests {
         let hidden_dim: usize= 2;
         let num_heads: usize = 1;
 
+
         let attention = Attention::new(
             k_weights.clone(),
             q_weights.clone(),
             v_weights.clone(),
             o_weights.clone(),
             hidden_dim,
+            num_heads,
             num_heads
         )?;
         
@@ -162,6 +229,11 @@ mod tests {
             2 as usize
         );
 
+        assert_eq!(
+            attention.num_kv_heads,
+            num_heads
+        );
+
         Ok(())
     }
 
@@ -174,6 +246,7 @@ mod tests {
                     weights.clone(),
                     weights,
                     2,
+                    1,
                     1
                 )?
             )
@@ -188,10 +261,34 @@ mod tests {
                     weights.clone(),
                     weights,
                     hidden_dim,
+                    num_heads,
                     num_heads
                 )?
             )
     }
+
+    fn create_grouped_query_attention(num_heads: usize, hidden_dim: usize, num_kv_heads: usize) -> Result<Attention> {
+        let q_weights = Tensor::eye(hidden_dim, DType::F32, &Device::Cpu)?;
+        let head_dim = hidden_dim / num_heads;
+        let num_groups = num_heads / num_kv_heads;
+        let kv_dim = head_dim * num_kv_heads;
+        let kv_weights = q_weights.narrow(1, 0, kv_dim)?;
+
+        Ok(Attention::new(
+            kv_weights.clone(),
+            q_weights.clone(),
+            kv_weights,
+            q_weights,
+            hidden_dim,
+            num_heads,
+            num_kv_heads
+            )?
+        )
+
+    }
+
+
+
     #[test]
     fn test_invalid_attention_dims() -> Result<()> {
         let result = create_multihead_attention(3, 5);
@@ -210,6 +307,7 @@ mod tests {
             weights,
             4,
             2,
+            2
         );
 
         assert!(result.is_err());
@@ -455,6 +553,42 @@ mod tests {
         Ok(())
     }
 
+
+    #[test]
+    fn test_grouped_query_attention_output() -> Result<()> {
+        let attention = create_grouped_query_attention(4, 8, 2)?;
+
+
+        let input = Tensor::new(
+            &[[[1.0f32, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0]]],
+            &Device::Cpu,
+        )?;
+
+        let expected = Tensor::new(
+            &[[[1.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0],
+            [0.3302385, 0.6697615,
+                0.1955703, 0.8044297,
+                0.0, 1.6697615,
+                0.0, 1.8044297]]],
+            &Device::Cpu,
+        )?;
+
+
+        let output = attention.forward(input)?;
+
+        assert_eq!(output.dims(), expected.dims());
+
+        for (e_row, o_row) in expected.to_vec3::<f32>()?[0].iter().zip(output.to_vec3::<f32>()?[0].iter()) {
+            for (e, o) in e_row.iter().zip(o_row.iter()) {
+                assert!((o - e).abs() < 1e-5);
+            }
+        }
+
+        Ok(())
+
+
+    }
 
     
 }
